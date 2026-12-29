@@ -1,0 +1,249 @@
+name: APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Proje dosyalarini olustur
+        run: |
+          mkdir -p app/src/main/java/tv/tarayici app/src/main/res/drawable app/src/main/assets
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'tv.tarayici'
+              compileSdk 34
+              defaultConfig { applicationId 'tv.tarayici'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > app/src/main/res/drawable/banner.xml <<'EOF'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <solid android:color="#1565C0"/>
+              <size android:width="320dp" android:height="180dp"/>
+          </shape>
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-feature android:name="android.software.leanback" android:required="false"/>
+            <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+            <application android:label="TV Tarayici" android:icon="@drawable/banner"
+                android:banner="@drawable/banner" android:usesCleartextTraffic="true"
+                android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+              <activity android:name=".MainActivity" android:exported="true"
+                  android:configChanges="keyboard|keyboardHidden|orientation|screenSize|navigation">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                  <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/tv/tarayici/MainActivity.java <<'EOF'
+          package tv.tarayici;
+
+          import android.app.*;
+          import android.os.*;
+          import android.content.Context;
+          import android.graphics.*;
+          import android.view.*;
+          import android.view.inputmethod.*;
+          import android.webkit.*;
+          import android.widget.*;
+          import android.net.Uri;
+          import java.io.*;
+          import java.util.*;
+          import java.util.concurrent.ConcurrentHashMap;
+          import org.json.JSONTokener;
+
+          public class MainActivity extends Activity {
+              WebView web; EditText bar; LinearLayout page, tools; FrameLayout full; Cursor cursor;
+              View custom; WebChromeClient.CustomViewCallback customCb;
+              final Set<String> ads = new HashSet<>();
+              final Set<String> media = ConcurrentHashMap.newKeySet();
+              volatile boolean block = true; volatile int blocked = 0; boolean longDone;
+              float x = 400, y = 300;
+
+              class Cursor extends View {
+                  Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  Cursor(Context c) { super(c); }
+                  protected void onDraw(Canvas c) {
+                      p.setColor(Color.WHITE); c.drawCircle(x, y, 14, p);
+                      p.setColor(Color.RED); c.drawCircle(x, y, 9, p);
+                  }
+              }
+
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  loadAds();
+                  FrameLayout root = new FrameLayout(this);
+                  page = new LinearLayout(this); page.setOrientation(LinearLayout.VERTICAL);
+                  tools = new LinearLayout(this);
+                  button("<", v -> back());
+                  bar = new EditText(this); bar.setSingleLine(); bar.setHint("Adres veya arama");
+                  bar.setImeOptions(EditorInfo.IME_ACTION_GO);
+                  bar.setOnEditorActionListener((v, a, e) -> { go(); return true; });
+                  tools.addView(bar, new LinearLayout.LayoutParams(0, -2, 1));
+                  button("Git", v -> go());
+                  button("Reklam: ACIK", v -> {
+                      block = !block;
+                      ((Button) v).setText(block ? "Reklam: ACIK" : "Reklam: KAPALI");
+                      web.reload();
+                  });
+                  button("Video bilgisi", v -> videoInfo());
+                  page.addView(tools);
+                  web = new WebView(this);
+                  page.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+                  full = new FrameLayout(this); full.setBackgroundColor(Color.BLACK); full.setVisibility(View.GONE);
+                  FrameLayout content = new FrameLayout(this);
+                  content.addView(page); content.addView(full);
+                  root.addView(content);
+                  cursor = new Cursor(this); root.addView(cursor);
+                  setContentView(root);
+                  setup();
+                  web.loadUrl("https://duckduckgo.com");
+              }
+
+              void button(String t, View.OnClickListener l) {
+                  Button b = new Button(this); b.setText(t); b.setOnClickListener(l); tools.addView(b);
+              }
+
+              void setup() {
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setUseWideViewPort(true); s.setLoadWithOverviewMode(true);
+                  web.setWebViewClient(new WebViewClient() {
+                      public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                          Uri u = r.getUrl();
+                          if (block && isAd(u.getHost())) {
+                              blocked++;
+                              return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                          }
+                          String path = String.valueOf(u.getPath()).toLowerCase(Locale.ROOT);
+                          if (path.matches(".*\\.(m3u8|mpd|mp4|webm)$") && media.size() < 20) media.add(u.toString());
+                          return null;
+                      }
+                      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                          return !String.valueOf(r.getUrl().getScheme()).startsWith("http");
+                      }
+                      public void onPageStarted(WebView v, String url, Bitmap f) {
+                          bar.setText(url); media.clear(); blocked = 0;
+                      }
+                  });
+                  web.setWebChromeClient(new WebChromeClient() {
+                      public void onShowCustomView(View v, CustomViewCallback cb) {
+                          custom = v; customCb = cb; full.addView(v); full.setVisibility(View.VISIBLE);
+                      }
+                      public void onHideCustomView() {
+                          full.removeAllViews(); full.setVisibility(View.GONE); custom = null;
+                      }
+                  });
+              }
+
+              void loadAds() {
+                  Collections.addAll(ads, "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+                      "adnxs.com", "popads.net", "popcash.net", "propellerads.com", "taboola.com", "outbrain.com");
+                  try (BufferedReader r = new BufferedReader(new InputStreamReader(getAssets().open("ads.txt")))) {
+                      String l;
+                      while ((l = r.readLine()) != null) ads.add(l.trim());
+                  } catch (IOException ignored) { }
+              }
+
+              boolean isAd(String h) {
+                  while (h != null && h.contains(".")) {
+                      if (ads.contains(h)) return true;
+                      h = h.substring(h.indexOf('.') + 1);
+                  }
+                  return false;
+              }
+
+              void go() {
+                  String t = bar.getText().toString().trim();
+                  ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(bar.getWindowToken(), 0);
+                  if (!t.startsWith("http")) t = t.contains(".") && !t.contains(" ")
+                      ? "https://" + t : "https://duckduckgo.com/?q=" + Uri.encode(t);
+                  web.loadUrl(t); web.requestFocus();
+              }
+
+              void videoInfo() {
+                  String js = "(function(){var a=[...document.querySelectorAll('video')];"
+                    + "if(!a.length)return 'Ana sayfada video bulunamadi (video iframe icinde olabilir).';"
+                    + "var v=a.find(e=>!e.paused)||a[0];var q=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality():{};"
+                    + "var b=v.buffered.length?v.buffered.end(v.buffered.length-1)-v.currentTime:0;"
+                    + "return 'Cozunurluk: '+v.videoWidth+'x'+v.videoHeight"
+                    + "+'\\nSure: '+Math.round(v.currentTime)+' / '+(isFinite(v.duration)?Math.round(v.duration)+' sn':'canli')"
+                    + "+'\\nTampon: '+b.toFixed(1)+' sn\\nHiz: '+v.playbackRate+'x'"
+                    + "+'\\nKare (dusen/toplam): '+q.droppedVideoFrames+' / '+q.totalVideoFrames"
+                    + "+'\\nKaynak: '+v.currentSrc})()";
+                  web.evaluateJavascript(js, res -> {
+                      String text;
+                      try { text = String.valueOf(new JSONTokener(res).nextValue()); }
+                      catch (Exception e) { text = "Bilgi alinamadi"; }
+                      if (!media.isEmpty()) text += "\n\nYakalanan akislar:\n" + String.join("\n", media);
+                      text += "\n\nEngellenen istek: " + blocked;
+                      AlertDialog d = new AlertDialog.Builder(this).setTitle("Video bilgisi")
+                          .setMessage(text).setPositiveButton("Kapat", null).create();
+                      d.show();
+                  });
+              }
+
+              void tap() {
+                  View target = (View) full.getParent();
+                  long t = SystemClock.uptimeMillis();
+                  for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                      MotionEvent e = MotionEvent.obtain(t, SystemClock.uptimeMillis() + action * 50, action, x, y, 0);
+                      e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                      target.dispatchTouchEvent(e); e.recycle();
+                  }
+              }
+
+              public boolean dispatchKeyEvent(KeyEvent e) {
+                  int k = e.getKeyCode();
+                  boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+                  if (k == KeyEvent.KEYCODE_BACK) { if (!down) back(); return true; }
+                  if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) {
+                      if (down && e.getRepeatCount() == 0) longDone = false;
+                      else if (down && !longDone) { longDone = true; videoInfo(); }
+                      else if (!down && !longDone) tap();
+                      return true;
+                  }
+                  if (k < KeyEvent.KEYCODE_DPAD_UP || k > KeyEvent.KEYCODE_DPAD_RIGHT) return super.dispatchKeyEvent(e);
+                  if (down) {
+                      int step = 20 + Math.min(e.getRepeatCount() * 5, 50);
+                      if (k == KeyEvent.KEYCODE_DPAD_LEFT) x -= step;
+                      if (k == KeyEvent.KEYCODE_DPAD_RIGHT) x += step;
+                      if (k == KeyEvent.KEYCODE_DPAD_UP) y -= step;
+                      if (k == KeyEvent.KEYCODE_DPAD_DOWN) y += step;
+                      if (custom == null) {
+                          if (y > cursor.getHeight() - 30) web.scrollBy(0, step * 3);
+                          if (y < tools.getHeight() + 30 && y > tools.getHeight() - step) web.scrollBy(0, -step * 3);
+                      }
+                      x = Math.max(5, Math.min(x, cursor.getWidth() - 5));
+                      y = Math.max(5, Math.min(y, cursor.getHeight() - 5));
+                      cursor.invalidate();
+                  }
+                  return true;
+              }
+
+              void back() {
+                  if (custom != null) { customCb.onCustomViewHidden(); full.removeAllViews(); full.setVisibility(View.GONE); custom = null; }
+                  else if (web.canGoBack()) web.goBack();
+                  else finish();
+              }
+          }
+          EOF
+          curl -fsSL 'https://pgl.yoyo.org/adservers/serverlist.php?hostformat=nohtml&showintro=0&mimetype=plaintext' -o app/src/main/assets/ads.txt || echo "Liste indirilemedi, yerlesik liste kullanilacak"
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: tv-tarayici, path: app/build/outputs/apk/debug/app-debug.apk }
