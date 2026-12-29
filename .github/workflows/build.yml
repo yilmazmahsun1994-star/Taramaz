@@ -21,21 +21,29 @@ jobs:
           android {
               namespace 'tv.tarayici'
               compileSdk 34
-              defaultConfig { applicationId 'tv.tarayici'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+              defaultConfig { applicationId 'tv.tarayici'; minSdk 26; targetSdk 34; versionCode 2; versionName '1.1' }
           }
           EOF
           cat > app/src/main/res/drawable/banner.xml <<'EOF'
-          <shape xmlns:android="http://schemas.android.com/apk/res/android">
-              <solid android:color="#1565C0"/>
-              <size android:width="320dp" android:height="180dp"/>
-          </shape>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="320dp" android:height="180dp" android:viewportWidth="320" android:viewportHeight="180">
+              <path android:fillColor="#000000" android:pathData="M0,0H320V180H0Z"/>
+              <path android:fillColor="#39FF14" android:pathData="M100,35H220V65H175V145H145V65H100Z"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/icon.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#000000" android:pathData="M0,0H108V108H0Z"/>
+              <path android:fillColor="#39FF14" android:pathData="M24,22H84V40H63V88H45V40H24Z"/>
+          </vector>
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
             <uses-feature android:name="android.software.leanback" android:required="false"/>
             <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
-            <application android:label="TV Tarayici" android:icon="@drawable/banner"
+            <application android:label="Taramaz" android:icon="@drawable/icon"
                 android:banner="@drawable/banner" android:usesCleartextTraffic="true"
                 android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
               <activity android:name=".MainActivity" android:exported="true"
@@ -67,7 +75,7 @@ jobs:
           import org.json.JSONTokener;
 
           public class MainActivity extends Activity {
-              WebView web; EditText bar; LinearLayout page, tools; FrameLayout full; Cursor cursor;
+              WebView web; LinearLayout tools; String current = ""; int dx, dy; long last, heldSince; FrameLayout full; Cursor cursor;
               View custom; WebChromeClient.CustomViewCallback customCb;
               final Set<String> ads = new HashSet<>();
               final Set<String> media = ConcurrentHashMap.newKeySet();
@@ -87,26 +95,21 @@ jobs:
                   super.onCreate(b);
                   loadAds();
                   FrameLayout root = new FrameLayout(this);
-                  page = new LinearLayout(this); page.setOrientation(LinearLayout.VERTICAL);
-                  tools = new LinearLayout(this);
-                  button("<", v -> back());
-                  bar = new EditText(this); bar.setSingleLine(); bar.setHint("Adres veya arama");
-                  bar.setImeOptions(EditorInfo.IME_ACTION_GO);
-                  bar.setOnEditorActionListener((v, a, e) -> { go(); return true; });
-                  tools.addView(bar, new LinearLayout.LayoutParams(0, -2, 1));
-                  button("Git", v -> go());
+                                    tools = new LinearLayout(this); tools.setOrientation(LinearLayout.VERTICAL);
+                  button("Geri", v -> back());
+                  button("Adres", v -> address());
                   button("Reklam: ACIK", v -> {
                       block = !block;
                       ((Button) v).setText(block ? "Reklam: ACIK" : "Reklam: KAPALI");
                       web.reload();
                   });
                   button("Video bilgisi", v -> videoInfo());
-                  page.addView(tools);
                   web = new WebView(this);
-                  page.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
                   full = new FrameLayout(this); full.setBackgroundColor(Color.BLACK); full.setVisibility(View.GONE);
                   FrameLayout content = new FrameLayout(this);
-                  content.addView(page); content.addView(full);
+                  content.addView(web);
+                  content.addView(tools, new FrameLayout.LayoutParams((int) (130 * getResources().getDisplayMetrics().density), -2, Gravity.LEFT | Gravity.CENTER_VERTICAL));
+                  content.addView(full);
                   root.addView(content);
                   cursor = new Cursor(this); root.addView(cursor);
                   setContentView(root);
@@ -115,7 +118,22 @@ jobs:
               }
 
               void button(String t, View.OnClickListener l) {
-                  Button b = new Button(this); b.setText(t); b.setOnClickListener(l); tools.addView(b);
+                  Button b = new Button(this); b.setText(t); b.setOnClickListener(l);
+                  b.setTextColor(Color.BLACK);
+                  b.setBackgroundColor(Color.rgb(57, 255, 20));
+                  b.setAlpha(0.5f);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                  lp.setMargins(8, 8, 8, 8);
+                  tools.addView(b, lp);
+              }
+
+              void address() {
+                  EditText in = new EditText(this); in.setSingleLine(); in.setText(current);
+                  in.setSelectAllOnFocus(true); in.setImeOptions(EditorInfo.IME_ACTION_GO);
+                  AlertDialog d = new AlertDialog.Builder(this).setTitle("Adres veya arama").setView(in)
+                      .setPositiveButton("Git", (a, b) -> go(in.getText().toString())).create();
+                  in.setOnEditorActionListener((v, a, e) -> { go(in.getText().toString()); d.dismiss(); return true; });
+                  d.show(); in.requestFocus();
               }
 
               void setup() {
@@ -138,7 +156,7 @@ jobs:
                           return !String.valueOf(r.getUrl().getScheme()).startsWith("http");
                       }
                       public void onPageStarted(WebView v, String url, Bitmap f) {
-                          bar.setText(url); media.clear(); blocked = 0;
+                          current = url; media.clear(); blocked = 0;
                       }
                   });
                   web.setWebChromeClient(new WebChromeClient() {
@@ -168,9 +186,8 @@ jobs:
                   return false;
               }
 
-              void go() {
-                  String t = bar.getText().toString().trim();
-                  ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(bar.getWindowToken(), 0);
+              void go(String input) {
+                  String t = input.trim();
                   if (!t.startsWith("http")) t = t.contains(".") && !t.contains(" ")
                       ? "https://" + t : "https://duckduckgo.com/?q=" + Uri.encode(t);
                   web.loadUrl(t); web.requestFocus();
@@ -219,21 +236,41 @@ jobs:
                       return true;
                   }
                   if (k < KeyEvent.KEYCODE_DPAD_UP || k > KeyEvent.KEYCODE_DPAD_RIGHT) return super.dispatchKeyEvent(e);
-                  if (down) {
-                      int step = 20 + Math.min(e.getRepeatCount() * 5, 50);
-                      if (k == KeyEvent.KEYCODE_DPAD_LEFT) x -= step;
-                      if (k == KeyEvent.KEYCODE_DPAD_RIGHT) x += step;
-                      if (k == KeyEvent.KEYCODE_DPAD_UP) y -= step;
-                      if (k == KeyEvent.KEYCODE_DPAD_DOWN) y += step;
-                      if (custom == null) {
-                          if (y > cursor.getHeight() - 30) web.scrollBy(0, step * 3);
-                          if (y < tools.getHeight() + 30 && y > tools.getHeight() - step) web.scrollBy(0, -step * 3);
-                      }
-                      x = Math.max(5, Math.min(x, cursor.getWidth() - 5));
-                      y = Math.max(5, Math.min(y, cursor.getHeight() - 5));
-                      cursor.invalidate();
+                  boolean horizontal = k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT;
+                  int dir = (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_UP) ? -1 : 1;
+                  boolean idle = dx == 0 && dy == 0;
+                  if (horizontal) dx = down ? dir : 0; else dy = down ? dir : 0;
+                  if (down && idle) {
+                      heldSince = last = System.nanoTime();
+                      Choreographer.getInstance().removeFrameCallback(mover);
+                      Choreographer.getInstance().postFrameCallback(mover);
                   }
                   return true;
+              }
+
+              final Choreographer.FrameCallback mover = new Choreographer.FrameCallback() {
+                  public void doFrame(long now) {
+                      if (dx == 0 && dy == 0) return;
+                      float dt = Math.max(0, Math.min((now - last) / 1e9f, 0.05f));
+                      float held = Math.max(0, (now - heldSince) / 1e9f);
+                      last = now;
+                      float w = cursor.getWidth(), h = cursor.getHeight();
+                      float move = w * Math.min(0.2f + held * 0.6f, 0.8f) * dt;
+                      x = Math.max(5, Math.min(x + dx * move, w - 5));
+                      y = Math.max(5, Math.min(y + dy * move, h - 5));
+                      if (custom == null) {
+                          int scroll = Math.round(h * 1.2f * dt);
+                          if (dy < 0 && y < h * 0.08f && web.canScrollVertically(-1)) web.scrollBy(0, -Math.min(scroll, web.getScrollY()));
+                          if (dy > 0 && y > h * 0.92f && web.canScrollVertically(1)) web.scrollBy(0, scroll);
+                      }
+                      cursor.invalidate();
+                      Choreographer.getInstance().postFrameCallback(this);
+                  }
+              };
+
+              public void onWindowFocusChanged(boolean focus) {
+                  super.onWindowFocusChanged(focus);
+                  if (!focus) dx = dy = 0;
               }
 
               void back() {
